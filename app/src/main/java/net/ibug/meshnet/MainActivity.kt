@@ -1,0 +1,88 @@
+package net.ibug.meshnet
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
+import net.ibug.meshnet.core.MeshCore
+import net.ibug.meshnet.ui.MainViewModel
+import net.ibug.meshnet.ui.MainViewModel.UiEvent
+import net.ibug.meshnet.ui.MeshNetApp
+import net.ibug.meshnet.vpn.MeshVpnService
+
+class MainActivity : ComponentActivity() {
+
+    private val vm: MainViewModel by viewModels()
+
+    private val vpnPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == RESULT_OK) startVpn() else vm.connectFailed(getString(R.string.vpn_permission_denied))
+    }
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { MeshNetApp(vm) }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                vm.events.collect(::handle)
+            }
+        }
+    }
+
+    private fun handle(e: UiEvent) {
+        when (e) {
+            is UiEvent.OpenAuth -> openUrl(e.prompt.url)
+            UiEvent.RequestVpnPermission -> {
+                askNotificationPermission()
+                val intent = VpnService.prepare(this)
+                if (intent == null) startVpn() else vpnPermission.launch(intent)
+            }
+            UiEvent.StartVpn -> startVpn()
+            UiEvent.StopVpn -> MeshVpnService.stop(this)
+            is UiEvent.Message -> Toast.makeText(this, e.text, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun startVpn() {
+        try {
+            MeshVpnService.start(this)
+        } catch (ex: Exception) {
+            MeshCore.log("启动 VPN 服务失败: ${ex.message}")
+            vm.connectFailed(ex.message ?: getString(R.string.connect_failed))
+        }
+    }
+
+    private fun openUrl(url: String) {
+        try {
+            CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(url))
+        } catch (ex: Exception) {
+            Toast.makeText(this, url, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}

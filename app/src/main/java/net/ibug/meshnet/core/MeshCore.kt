@@ -1,0 +1,175 @@
+package net.ibug.meshnet.core
+
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.update
+import net.ibug.meshnet.BuildConfig
+import net.ibug.meshnet.core.mesh.Config
+import net.ibug.meshnet.core.mesh.Engine
+import net.ibug.meshnet.core.mesh.Host
+import net.ibug.meshnet.core.mesh.Mesh
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 整个应用唯一的 Go 引擎（单进程：界面和 VpnService 共用）。
+ *
+ * - 登录、注销、读状态：界面直接调用（都会阻塞，必须在后台线程）。
+ * - 连接 / 断开：由 [net.ibug.meshnet.vpn.MeshVpnService] 调用 start / stop。
+ * - Go 需要建立系统 VPN 时回调 [TunProvider]（由正在运行的 VpnService 提供）。
+ */
+object MeshCore {
+    private const val TAG = "MeshNet"
+    private const val MAX_LOG_LINES = 1000
+
+    /** 正在运行的 VpnService 实现它，供 Go 建立 / 重建系统 VPN */
+    interface TunProvider {
+        fun openTun(cfg: TunConfig): Int
+        fun protect(fd: Int): Boolean
+    }
+
+    @Volatile
+    var tunProvider: TunProvider? = null
+
+    private lateinit var engine: Engine
+    private lateinit var statePath: String
+
+    private val _logs = MutableStateFlow<List<String>>(emptyList())
+
+    /** 应用内日志（最近 [MAX_LOG_LINES] 行），日志页显示、可导出 */
+    val logs: StateFlow<List<String>> = _logs.asStateFlow()
+
+    private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.ROOT)
+
+    fun init(context: Context) {
+        if (::engine.isInitialized) return
+        statePath = File(context.filesDir, "state.json").path
+        val cfg = Config().apply {
+            statePath = this@MeshCore.statePath
+            hostname = deviceName(context)
+            version = BuildConfig.VERSION_NAME
+        }
+        engine = Mesh.newEngine(cfg, host)
+        log("MeshNet ${BuildConfig.VERSION_NAME}（Go ${Mesh.version()}），设备名 ${cfg.hostname}")
+    }
+
+    /** 当前状态（阻塞，读本地文件，很快） */
+    fun status(): MeshStatus = try {
+        MeshStatus.parse(engine.status())
+    } catch (e: Exception) {
+        log("读取状态失败: ${e.message}")
+        MeshStatus()
+    }
+
+    /** 每秒读一次状态（界面可见时收集） */
+    fun statusUpdates(intervalMs: Long = 1000): Flow<MeshStatus> = flow {
+        while (true) {
+            emit(status())
+            delay(intervalMs)
+        }
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    /**
+     * 发起浏览器授权登录（阻塞，最多约 20 秒）。返回要打开的网址和授权码；
+     * 用户在网页上批准后，状态从 logging_in 变为已登录。server 为空时用已保存 / 默认服务器。
+     */
+    fun login(server: String): AuthPrompt {
+        val o = JSONObject(engine.login(server.trim()))
+        return AuthPrompt(o.optString("url"), o.optString("code"))
+    }
+
+    /** 注销本设备（阻塞，最多约 20 秒），会先断开连接 */
+    fun logout() = engine.logout()
+
+    /** VpnService 调用：开始连接循环 */
+    fun start() = engine.start()
+
+    /** VpnService 调用：停止连接并关闭虚拟网卡（阻塞，最多 10 秒） */
+    fun stop() = engine.stop()
+
+    val running: Boolean get() = ::engine.isInitialized && engine.running()
+
+    fun networkChanged() = engine.networkChanged()
+
+    fun trimMemory() {
+        if (::engine.isInitialized) engine.trimMemory()
+    }
+
+    fun log(msg: String) {
+        Log.i(TAG, msg)
+        val line = "${timeFormat.format(Date())} $msg"
+        _logs.update { (it + line).takeLast(MAX_LOG_LINES) }
+    }
+
+    fun clearLogs() = _logs.update { emptyList() }
+
+    private val host = object : Host {
+        override fun openTUN(cfgJSON: String): Int {
+            val p = tunProvider ?: throw IllegalStateException("VPN 服务没有运行")
+            return p.openTun(TunConfig.parse(cfgJSON))
+        }
+
+        override fun updateRoutes(cfgJSON: String): Int {
+            val p = tunProvider ?: throw IllegalStateException("VPN 服务没有运行")
+            return p.openTun(TunConfig.parse(cfgJSON))
+        }
+
+        override fun protectFD(fd: Int): Boolean = tunProvider?.protect(fd) ?: false
+
+        override fun onStatus(statusJSON: String) {
+            // 界面定时读状态，这里不用处理
+        }
+
+        override fun log(msg: String) = this@MeshCore.log(msg)
+    }
+
+    private fun deviceName(context: Context): String {
+        val name = try {
+            Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+        } catch (_: Exception) {
+            null
+        }
+        return name?.takeIf { it.isNotBlank() } ?: Build.MODEL
+    }
+}
+
+data class AuthPrompt(val url: String, val code: String)
+
+/** Go 交来的系统 VPN 配置（Host.OpenTUN / UpdateRoutes 的 cfgJSON） */
+data class TunConfig(
+    val ip: String,
+    val prefix: String,
+    val mtu: Int,
+    val dns: String,
+    val dnsSuffix: String,
+    val routes: List<String>,
+) {
+    companion object {
+        fun parse(json: String): TunConfig {
+            val o = JSONObject(json)
+            val routes = o.optJSONArray("routes")
+            return TunConfig(
+                ip = o.getString("ip"),
+                prefix = o.getString("prefix"),
+                mtu = o.optInt("mtu", 1280),
+                dns = o.optString("dns"),
+                dnsSuffix = o.optString("dns_suffix"),
+                routes = if (routes == null) emptyList() else (0 until routes.length()).map { routes.getString(it) },
+            )
+        }
+    }
+}

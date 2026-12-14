@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MeshNet</string>
+    <string name="channel_vpn">VPN 连接</string>
+    <string name="notification_connected">已连接到 MeshNet</string>
+    <string name="action_disconnect">断开</string>
+    <string name="vpn_permission_denied">没有获得 VPN 授权，无法连接</string>
+    <string name="connect_failed">连接失败</string>
+</resources>
