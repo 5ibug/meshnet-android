@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -119,7 +120,18 @@ internal fun LoginFlow(status: MeshStatus, busy: Busy?, onLogin: (String) -> Uni
                 }
             }
             if (status.error.isNotBlank()) {
-                Text(status.error, Modifier.padding(top = 12.dp), color = colors.error)
+                if (status.state == "needs_login") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp)
+                            .background(colors.tertiaryContainer, RoundedCornerShape(20.dp)).padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(20.dp), tint = colors.onTertiaryContainer)
+                        Text(status.error, style = MaterialTheme.typography.bodyMedium, color = colors.onTertiaryContainer)
+                    }
+                } else {
+                    Text(status.error, Modifier.padding(top = 12.dp), color = colors.error)
+                }
             }
             Spacer(Modifier.height(16.dp))
             ActionButton(
