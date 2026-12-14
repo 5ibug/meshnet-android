@@ -36,6 +36,24 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
     private var loginWatch: Thread? = null
     @Volatile private var stopping = false
 
+    // 网络变化合并（都在主线程）：系统常常先报告新网络、0.5～1 秒后才给出它的 IPv4 地址，
+    // 合并成一次，等平静 1 秒后把最终的网络信息和"已切换"一起交给 Go，避免核心重建两次。
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingLp: LinkProperties? = null
+    private var pendingSwitch = false
+    private val flushNetwork = Runnable {
+        MeshCore.setNetwork(pendingLp) // 先更新地址，再通知切换（核心据此记下新的地址指纹）
+        if (pendingSwitch) MeshCore.networkChanged()
+        pendingSwitch = false
+    }
+
+    private fun queueNetwork(lp: LinkProperties?, switched: Boolean) {
+        pendingLp = lp
+        pendingSwitch = pendingSwitch || switched
+        mainHandler.removeCallbacks(flushNetwork)
+        mainHandler.postDelayed(flushNetwork, 1_000)
+    }
+
     override fun onCreate() {
         super.onCreate()
         MeshCore.init(applicationContext)
@@ -183,35 +201,30 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
             private var lastAddrs: Set<String>? = null
 
             override fun onAvailable(network: Network) {
-                val switched = last != null && last != network
+                // 旧版本系统注册时会依次回调每个可用网络，开始几秒内的不算切换
+                val switched = last != null && last != network &&
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ||
+                        SystemClock.elapsedRealtime() - registeredAt > 5_000)
                 if (last != network) lastAddrs = null
                 last = network
-                MeshCore.setNetwork(cm.getLinkProperties(network))
-                // 旧版本系统注册时会依次回调每个可用网络，开始几秒内的不算切换
-                if (switched && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ||
-                        SystemClock.elapsedRealtime() - registeredAt > 5_000)
-                ) {
-                    MeshCore.log("底层网络已切换")
-                    MeshCore.networkChanged()
-                }
+                if (switched) MeshCore.log("底层网络已切换")
+                queueNetwork(cm.getLinkProperties(network), switched)
             }
 
             // 当前网络断开、没有替代网络：清空本机地址，等新网络出现
             override fun onLost(network: Network) {
-                if (network == last) MeshCore.setNetwork(null)
+                if (network == last) queueNetwork(null, switched = false)
             }
 
             // 地址和 DNS 变化都更新给 Go；地址变化（如 Wi-Fi 重新获取 IP）还要重建连接
             override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
                 if (network != last) return
-                MeshCore.setNetwork(lp)
                 val addrs = lp.linkAddresses.map { it.toString() }.toSet()
                 val prev = lastAddrs
                 lastAddrs = addrs
-                if (prev != null && prev != addrs) {
-                    MeshCore.log("本机网络地址变化：${addrs.joinToString()}")
-                    MeshCore.networkChanged()
-                }
+                val changed = prev != null && prev != addrs
+                if (changed) MeshCore.log("本机网络地址变化：${addrs.joinToString()}")
+                queueNetwork(lp, changed)
             }
         }
         val request = NetworkRequest.Builder()
@@ -220,9 +233,9 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
             .build()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                cm.registerBestMatchingNetworkCallback(request, cb, Handler(Looper.getMainLooper()))
+                cm.registerBestMatchingNetworkCallback(request, cb, mainHandler)
             } else {
-                cm.registerNetworkCallback(request, cb)
+                cm.registerNetworkCallback(request, cb, mainHandler) // 回调都在主线程，和 queueNetwork 的状态在同一线程
             }
             networkCallback = cb
         } catch (e: Exception) {
@@ -245,6 +258,8 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
     }
 
     private fun unregisterNetworkCallback() {
+        mainHandler.removeCallbacks(flushNetwork)
+        pendingSwitch = false
         val cb = networkCallback ?: return
         networkCallback = null
         try {
