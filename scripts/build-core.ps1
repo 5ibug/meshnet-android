@@ -5,13 +5,16 @@
 #
 # 需要：Go、gomobile/gobind（go install golang.org/x/mobile/cmd/gomobile@<go/go.mod 里的版本>，再 gomobile init）、
 #       Android SDK 和 NDK、JDK（默认用 Android Studio 自带的 jbr）。
-# Go 仓库要 clone 在本仓库的上级目录：..\meshnet（见 go/go.mod 的 replace）。
+# Go 仓库要 clone 在本仓库的上级目录：../meshnet（见 go/go.mod 的 replace），对应提交写在 MESHNET_COMMIT。
+# Windows 用 PowerShell 5+ 或 pwsh，macOS / Linux 用 pwsh。
 param([switch]$DeviceOnly)
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
+$sep = [IO.Path]::PathSeparator
 
-if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
+if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = $env:ANDROID_SDK_ROOT }
+if (-not $env:ANDROID_HOME -and $env:LOCALAPPDATA) { $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android/Sdk' }
 if (-not (Test-Path $env:ANDROID_HOME)) { throw "找不到 Android SDK：$env:ANDROID_HOME（可以设置 ANDROID_HOME）" }
 
 if (-not $env:ANDROID_NDK_HOME) {
@@ -24,25 +27,26 @@ if (-not $env:ANDROID_NDK_HOME) {
 # gomobile 要调用 javac
 if (-not (Get-Command javac -ErrorAction SilentlyContinue)) {
     if (-not $env:JAVA_HOME) {
-        $jbr = Join-Path $env:ProgramFiles 'Android\Android Studio\jbr'
+        $jbr = Join-Path "$env:ProgramFiles" 'Android/Android Studio/jbr'
         if (-not (Test-Path $jbr)) { throw '找不到 javac：安装 JDK 或设置 JAVA_HOME' }
         $env:JAVA_HOME = $jbr
     }
-    $env:Path = (Join-Path $env:JAVA_HOME 'bin') + ';' + $env:Path
+    $env:PATH = (Join-Path $env:JAVA_HOME 'bin') + $sep + $env:PATH
 }
 
 $gobin = Join-Path (go env GOPATH) 'bin'
-$env:Path = $env:Path + ';' + $gobin
+$env:PATH = $env:PATH + $sep + $gobin
 if (-not (Get-Command gomobile -ErrorAction SilentlyContinue)) {
     throw '找不到 gomobile：go install golang.org/x/mobile/cmd/gomobile@<版本> 和 gobind，然后 gomobile init'
 }
 
-if (-not (Test-Path (Join-Path $root '..\meshnet\go.mod'))) {
-    throw "找不到 Go 仓库：请把 https://github.com/5ibug/meshnet clone 到 $(Join-Path (Split-Path -Parent $root) 'meshnet')"
+$meshnet = Join-Path (Split-Path -Parent $root) 'meshnet'
+if (-not (Test-Path (Join-Path $meshnet 'go.mod'))) {
+    throw "找不到 Go 仓库：请把 https://github.com/5ibug/meshnet clone 到 $meshnet（版本见 MESHNET_COMMIT）"
 }
 
 $targets = if ($DeviceOnly) { 'android/arm64' } else { 'android/arm64,android/amd64' }
-$libs = Join-Path $root 'app\libs'
+$libs = Join-Path (Join-Path $root 'app') 'libs'
 New-Item -ItemType Directory -Force $libs | Out-Null
 $out = Join-Path $libs 'mesh.aar'
 

@@ -1,0 +1,150 @@
+name: Build APK
+
+# 每次推送 / PR 都构建 APK（Go 核心 + 应用），产物挂在这次运行上。
+# 推送到 main 时，如果 versionName 还没有对应的 v<versionName> tag，就打 tag 并发 Release。
+# 正式签名需要仓库 secrets：MESHNET_KEYSTORE_BASE64、MESHNET_KEYSTORE_PASSWORD、MESHNET_KEY_ALIAS、MESHNET_KEY_PASSWORD。
+# 没配置签名时只出 debug 密钥签名的包，不打 tag、不发 Release。
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          path: MeshNet-Android
+          fetch-depth: 0 # versionCode 用提交数
+
+      - name: Read meshnet commit
+        id: pin
+        run: echo "sha=$(tr -d '[:space:]' < MeshNet-Android/MESHNET_COMMIT)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout meshnet (Go core)
+        uses: actions/checkout@v5
+        with:
+          repository: 5ibug/meshnet
+          ref: ${{ steps.pin.outputs.sha }}
+          path: meshnet
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: MeshNet-Android/go/go.mod
+          cache-dependency-path: MeshNet-Android/go/go.sum
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-37.2" "ndk;27.3.13750724" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+
+      - name: Install gomobile
+        working-directory: MeshNet-Android/go
+        run: |
+          ver=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          go install "golang.org/x/mobile/cmd/gomobile@$ver" "golang.org/x/mobile/cmd/gobind@$ver"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: gomobile init
+        run: gomobile init
+
+      - name: Build Go core (mesh.aar)
+        working-directory: MeshNet-Android
+        shell: pwsh
+        run: ./scripts/build-core.ps1
+
+      - name: Prepare signing
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MESHNET_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "MESHNET_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::没有配置签名 secrets，APK 用 debug 密钥签名，不会打 tag / 发 Release"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build APK
+        id: apk
+        working-directory: MeshNet-Android
+        env:
+          MESHNET_KEYSTORE_PASSWORD: ${{ secrets.MESHNET_KEYSTORE_PASSWORD }}
+          MESHNET_KEY_ALIAS: ${{ secrets.MESHNET_KEY_ALIAS }}
+          MESHNET_KEY_PASSWORD: ${{ secrets.MESHNET_KEY_PASSWORD }}
+        run: |
+          code=$(git rev-list --count HEAD)
+          name=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          ./gradlew --no-daemon assembleRelease -PversionCode="$code"
+          apk="MeshNet-$name.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+          echo "APK：$apk（versionName $name，versionCode $code）" >> "$GITHUB_STEP_SUMMARY"
+          rm -f "$RUNNER_TEMP/release.jks"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: MeshNet-${{ steps.apk.outputs.name }}-${{ steps.apk.outputs.code }}
+          path: MeshNet-Android/${{ steps.apk.outputs.apk }}
+          if-no-files-found: error
+
+    outputs:
+      name: ${{ steps.apk.outputs.name }}
+      code: ${{ steps.apk.outputs.code }}
+      apk: ${{ steps.apk.outputs.apk }}
+      signed: ${{ steps.sign.outputs.signed }}
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: MeshNet-${{ needs.build.outputs.name }}-${{ needs.build.outputs.code }}
+
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.build.outputs.name }}
+          APK: ${{ needs.build.outputs.apk }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "$TAG 已经发布过，跳过（发新版先改 app/build.gradle.kts 的 versionName）"
+            exit 0
+          fi
+          gh release create "$TAG" "$APK" \
+            --target "$GITHUB_SHA" \
+            --title "MeshNet Android $TAG" \
+            --notes "versionCode ${{ needs.build.outputs.code }}，提交 $GITHUB_SHA。"

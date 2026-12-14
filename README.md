@@ -9,7 +9,9 @@ MeshNet Android 客户端（包名 `net.ibug.meshnet`）。功能对齐 iOS 版�
 | 路径 | 内容 |
 |---|---|
 | `go/` | Go 核心门面（gomobile bind → `app/libs/mesh.aar`，Java 包 `net.ibug.meshnet.core.mesh`） |
-| `scripts/build-core.ps1` | 构建 `mesh.aar` |
+| `scripts/build-core.ps1` | 构建 `mesh.aar`（Windows PowerShell / pwsh） |
+| `MESHNET_COMMIT` | 本仓库对应的 Go 仓库提交，CI 按它检出 |
+| `.github/workflows/build.yml` | CI：构建 APK，自动打 tag、发 Release |
 | `app/` | Android 应用（Kotlin + Jetpack Compose）：`core/` 引擎封装、`vpn/` VpnService、`ui/` 界面 |
 
 ## 构建 Go 核心
@@ -17,7 +19,7 @@ MeshNet Android 客户端（包名 `net.ibug.meshnet`）。功能对齐 iOS 版�
 `go/go.mod` 用 `replace` 引用本机 clone 的 Go 仓库，所以要放在同一个上级目录下：
 
 ```
-D:\meshnet\meshnet            ← git clone git@github.com:5ibug/meshnet.git
+D:\meshnet\meshnet            ← git clone git@github.com:5ibug/meshnet.git，检出 MESHNET_COMMIT 里的提交
 D:\meshnet\MeshNet-Android    ← 本仓库
 ```
 
@@ -64,6 +66,7 @@ DNS：VPN 把 `10.88.255.254`（MagicDNS）设为 DNS 服务器、搜索域 `mes
 
 - 提交信息不加 Claude 署名。
 - 不提交 keystore、密码、`state.json`。
+- 依赖的 Go 提交变了，就同步更新 `MESHNET_COMMIT`，否则 CI 构建的还是旧核心。
 
 ## 构建应用
 
@@ -75,3 +78,25 @@ $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
 ```
 
 界面设计由 Codex 负责，功能和细节由 Claude 把控（见 `meshnet-ai:PROJECT.md` 的约定）。
+
+## CI 和发布
+
+`.github/workflows/build.yml` 在每次推送和 PR 时构建 APK，产物挂在 Actions 的这次运行上：
+
+- versionCode = 提交数（`git rev-list --count HEAD`），versionName 取 `app/build.gradle.kts`。
+- 推送到 `main` 且 `v<versionName>` 还没发布过时，自动打 tag 并发 GitHub Release（附 APK）。
+  发新版本：改 `versionName`，推到 `main`。
+- 正式签名来自仓库 secrets，没有配置时只出 debug 密钥签名的包，不打 tag、不发 Release：
+
+| Secret | 内容 |
+|---|---|
+| `MESHNET_KEYSTORE_BASE64` | keystore 文件的 base64 |
+| `MESHNET_KEYSTORE_PASSWORD` | keystore 密码 |
+| `MESHNET_KEY_ALIAS` | 密钥别名 |
+| `MESHNET_KEY_PASSWORD` | 密钥密码 |
+
+本地打正式包同样用环境变量 `MESHNET_KEYSTORE`（keystore 路径）加上面三个密码变量。keystore 丢了就无法给已安装的用户升级，务必另外备份。
+
+## 许可
+
+GPL-3.0，与 Go 仓库一致（见 `LICENSE`）。

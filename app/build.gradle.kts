@@ -13,17 +13,33 @@ android {
         applicationId = "net.ibug.meshnet"
         minSdk = 26 // 与 gomobile bind -androidapi 26 一致
         targetSdk = 36
-        // 版本号跟 MeshNet 主版本一致（meshnet:VERSION），versionCode 自己递增
-        versionCode = 1
+        // versionName 跟 MeshNet 主版本一致（meshnet:VERSION）；CI 在版本号没有对应 tag 时自动打 v<versionName>
+        // CI 传 -PversionCode=<提交数>，本地默认 1
+        versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = "0.6.5"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64") // mesh.aar 只包含这两种
         }
     }
 
+    // 正式签名：从环境变量读（CI 里来自仓库 secrets）。keystore 和密码不进仓库。
+    // 没有配置时 release 用 debug 密钥签名，只能自己装着测，不能当正式包发布。
+    val storePath = System.getenv("MESHNET_KEYSTORE")
+    val releaseSigning = if (!storePath.isNullOrEmpty() && file(storePath).exists()) {
+        signingConfigs.create("release") {
+            storeFile = file(storePath)
+            storePassword = System.getenv("MESHNET_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("MESHNET_KEY_ALIAS")
+            keyPassword = System.getenv("MESHNET_KEY_PASSWORD")
+        }
+    } else {
+        signingConfigs.getByName("debug")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = releaseSigning
         }
     }
     compileOptions {
