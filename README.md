@@ -10,7 +10,7 @@ MeshNet Android 客户端（包名 `net.ibug.meshnet`）。功能对齐 iOS 版�
 |---|---|
 | `go/` | Go 核心门面（gomobile bind → `app/libs/mesh.aar`，Java 包 `net.ibug.meshnet.core.mesh`） |
 | `scripts/build-core.ps1` | 构建 `mesh.aar` |
-| `app/` | Android 应用（待建） |
+| `app/` | Android 应用（Kotlin + Jetpack Compose）：`core/` 引擎封装、`vpn/` VpnService、`ui/` 界面 |
 
 ## 构建 Go 核心
 
@@ -59,3 +59,14 @@ Kotlin 侧实现 `Host`：
 
 - 提交信息不加 Claude 署名。
 - 不提交 keystore、密码、`state.json`。
+
+## 构建应用
+
+先构建 Go 核心（见上），然后：
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+.\gradlew.bat assembleDebug    # 输出 app\build\outputs\apk\debug\app-debug.apk
+```
+
+界面设计由 Codex 负责，功能和细节由 Claude 把控（见 `meshnet-ai:PROJECT.md` 的约定）。
