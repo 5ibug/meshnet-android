@@ -2,7 +2,7 @@ package net.ibug.meshnet
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openUrl(url: String) {
         try {
-            CustomTabsIntent.Builder().build().launchUrl(this, Uri.parse(url))
+            CustomTabsIntent.Builder().build().launchUrl(this, url.toUri())
         } catch (ex: Exception) {
             Toast.makeText(this, url, Toast.LENGTH_LONG).show()
         }

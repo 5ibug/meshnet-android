@@ -50,7 +50,7 @@ Write-Host "NDK: $env:ANDROID_NDK_HOME"
 Write-Host "构建 $targets → $out"
 Push-Location (Join-Path $root 'go')
 try {
-    gomobile bind -target="$targets" -androidapi 26 -javapkg net.ibug.meshnet.core -trimpath -ldflags '-s -w' -o $out .
+    gomobile bind -target="$targets" -androidapi 26 -javapkg net.ibug.meshnet.core -trimpath -ldflags '-s -w "-extldflags=-Wl,-z,max-page-size=16384"' -o $out .
     if ($LASTEXITCODE -ne 0) { throw "gomobile bind 失败（退出码 $LASTEXITCODE）" }
 } finally {
     Pop-Location
