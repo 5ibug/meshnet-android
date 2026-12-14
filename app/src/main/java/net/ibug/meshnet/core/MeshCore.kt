@@ -1,6 +1,8 @@
 package net.ibug.meshnet.core
 
 import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -35,6 +37,7 @@ import java.util.Locale
 object MeshCore {
     private const val TAG = "MeshNet"
     private const val MAX_LOG_LINES = 1000
+    private const val KEY_SELF_NAME = "self_name"
 
     /** 正在运行的 VpnService 实现它，供 Go 建立 / 重建系统 VPN */
     interface TunProvider {
@@ -47,6 +50,12 @@ object MeshCore {
 
     private lateinit var engine: Engine
     private lateinit var statePath: String
+    private lateinit var prefs: SharedPreferences
+    private lateinit var hostname: String
+
+    /** 服务器给本机定的名称（最近一次连接时记下，未连接时显示用） */
+    @Volatile
+    private var savedSelfName: String? = null
 
     private val _logs = MutableStateFlow<List<String>>(emptyList())
 
@@ -58,18 +67,41 @@ object MeshCore {
     fun init(context: Context) {
         if (::engine.isInitialized) return
         statePath = File(context.filesDir, "state.json").path
+        prefs = context.getSharedPreferences("mesh", Context.MODE_PRIVATE)
+        savedSelfName = prefs.getString(KEY_SELF_NAME, null)
+        hostname = deviceName(context)
         val cfg = Config().apply {
             statePath = this@MeshCore.statePath
-            hostname = deviceName(context)
+            hostname = this@MeshCore.hostname
             version = BuildConfig.VERSION_NAME
         }
         engine = Mesh.newEngine(cfg, host)
         log("MeshNet ${BuildConfig.VERSION_NAME}（Go ${Mesh.version()}），设备名 ${cfg.hostname}")
     }
 
-    /** 当前状态（阻塞，读本地文件，很快） */
+    /**
+     * 当前状态（阻塞，读本地文件，很快）。
+     *
+     * 核心只在连接后才给出本机信息（self）；未连接时用最近一次连接时的名称
+     * （服务器可能改过，例如 sdk_gphone64 → sdk-gphone64），没有时用设备名，界面就能一直显示本机名称。
+     */
     fun status(): MeshStatus = try {
-        MeshStatus.parse(engine.status())
+        val s = MeshStatus.parse(engine.status())
+        val name = s.self?.name.orEmpty()
+        when {
+            name.isNotEmpty() -> {
+                if (name != savedSelfName) {
+                    savedSelfName = name
+                    prefs.edit { putString(KEY_SELF_NAME, name) }
+                }
+                s
+            }
+            s.loggedIn -> s.copy(
+                self = (s.self ?: MeshStatus.Node(name = "", ip = "", dnsName = "", os = "android"))
+                    .copy(name = savedSelfName ?: hostname)
+            )
+            else -> s
+        }
     } catch (e: Exception) {
         log("读取状态失败: ${e.message}")
         MeshStatus()
@@ -92,8 +124,12 @@ object MeshCore {
         return AuthPrompt(o.optString("url"), o.optString("code"))
     }
 
-    /** 注销本设备（阻塞，最多约 20 秒），会先断开连接 */
-    fun logout() = engine.logout()
+    /** 注销本设备（阻塞，最多约 20 秒），会先断开连接。重新登录后服务器可能给出不同的名称，所以清掉记下的名称 */
+    fun logout() {
+        engine.logout()
+        savedSelfName = null
+        prefs.edit { remove(KEY_SELF_NAME) }
+    }
 
     /** VpnService 调用：开始连接循环 */
     fun start() = engine.start()
