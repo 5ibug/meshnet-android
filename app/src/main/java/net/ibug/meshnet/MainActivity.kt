@@ -1,7 +1,11 @@
 package net.ibug.meshnet
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.net.toUri
 import android.net.VpnService
 import android.os.Build
@@ -57,7 +61,32 @@ class MainActivity : ComponentActivity() {
             UiEvent.StartVpn -> startVpn()
             UiEvent.StopVpn -> MeshVpnService.stop(this)
             is UiEvent.Message -> Toast.makeText(this, e.text, Toast.LENGTH_LONG).show()
+            UiEvent.RequestBatteryUnrestricted -> requestBatteryUnrestricted()
+            UiEvent.OpenVpnSettings -> openSettings(Intent(Settings.ACTION_VPN_SETTINGS))
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 用户可能刚在系统设置里改过
+        vm.setBatteryUnrestricted(getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
+    }
+
+    // VPN 需要在锁屏后保持连接，属于允许直接请求豁免的用途（应用通过官网分发）
+    @SuppressLint("BatteryLife")
+    private fun requestBatteryUnrestricted() {
+        val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri())
+        if (!openSettings(direct, quiet = true)) {
+            openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
+    private fun openSettings(intent: Intent, quiet: Boolean = false): Boolean = try {
+        startActivity(intent)
+        true
+    } catch (ex: Exception) {
+        if (!quiet) Toast.makeText(this, getString(R.string.settings_unavailable), Toast.LENGTH_LONG).show()
+        false
     }
 
     private fun startVpn() {

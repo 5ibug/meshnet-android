@@ -24,6 +24,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
@@ -71,6 +72,9 @@ type Engine struct {
 	done    chan struct{}
 	routes  []netip.Prefix
 	lastCfg tunConfig
+
+	netTimer     *time.Timer // 合并网络变化通知
+	reconnecting atomic.Bool
 }
 
 type tunConfig struct {
@@ -166,6 +170,9 @@ func (e *Engine) Stop() {
 	e.mu.Lock()
 	cancel, done := e.cancel, e.done
 	e.cancel, e.done = nil, nil
+	if e.netTimer != nil {
+		e.netTimer.Stop()
+	}
 	e.mu.Unlock()
 	if cancel == nil {
 		return
@@ -198,6 +205,10 @@ func (e *Engine) Status() (s string) {
 	if !e.Running() && (st.State == "starting" || st.State == "running") {
 		st.State = "stopped"
 	}
+	// 网络切换后重建连接时，核心短暂处于"已断开"，对界面显示为连接中
+	if e.reconnecting.Load() && e.Running() && st.State == "stopped" {
+		st.State = "starting"
+	}
 	b, _ := json.Marshal(st)
 	return string(b)
 }
@@ -210,10 +221,43 @@ func (e *Engine) Logout() (err error) {
 	return e.b.Logout(ctx)
 }
 
-// NetworkChanged 由宿主在默认网络变化时调用（ConnectivityManager 回调）。
-// 目前核心每 5 秒自行检测网卡变化，这里只记日志；
-// Go 仓库提供 Backend.NetworkChanged 后改为立即重建连接。
-func (e *Engine) NetworkChanged() { e.logf("系统报告网络变化") }
+// NetworkChanged 由宿主在默认网络切换（或其地址变化）时调用。
+//
+// 核心靠每 5 秒比较网卡地址发现网络变化，而 Android 11 起应用读不到网卡地址，发现不了切换。
+// 在 Go 仓库提供 Backend.NetworkChanged 之前，这里临时用"断开再立即连接"重建连接：
+// 虚拟网卡由门面持有、不会关闭，系统 VPN 不中断，只是 P2P 和中继重新建立（约 1～2 秒）。
+// 1 秒内的多次通知合并为一次。
+func (e *Engine) NetworkChanged() {
+	defer recoverLog(e)
+	if !e.Running() {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.netTimer != nil {
+		e.netTimer.Stop()
+	}
+	e.netTimer = time.AfterFunc(time.Second, e.reconnect)
+}
+
+func (e *Engine) reconnect() {
+	defer recoverLog(e)
+	if !e.Running() || !e.reconnecting.CompareAndSwap(false, true) {
+		return
+	}
+	defer e.reconnecting.Store(false)
+	e.logf("系统报告网络已切换，重新建立连接")
+	if err := e.b.Down(); err != nil {
+		e.logf("重建连接失败: %v", err)
+		return
+	}
+	if !e.Running() {
+		return // 重建期间 VPN 被关闭了
+	}
+	if err := e.b.Up(); err != nil {
+		e.logf("重建连接失败: %v", err)
+	}
+}
 
 // TrimMemory 把空闲内存还给系统（onTrimMemory 时调用）。
 func (e *Engine) TrimMemory() { debug.FreeOSMemory() }

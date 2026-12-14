@@ -46,6 +46,32 @@ class MainViewModel : ViewModel() {
         data object StartVpn : UiEvent
         data object StopVpn : UiEvent
         data class Message(val text: String) : UiEvent
+        /** 请求不受电池优化限制（系统对话框） */
+        data object RequestBatteryUnrestricted : UiEvent
+        /** 打开系统 VPN 设置（在那里开启"始终开启的 VPN"） */
+        data object OpenVpnSettings : UiEvent
+    }
+
+    private val _batteryUnrestricted = MutableStateFlow(true)
+
+    /**
+     * 应用是否已不受电池优化限制。为 false 时界面应提示用户允许后台运行，
+     * 否则锁屏后系统可能限制网络，连接容易断。MainActivity 每次回到前台时刷新。
+     */
+    val batteryUnrestricted: StateFlow<Boolean> = _batteryUnrestricted.asStateFlow()
+
+    fun setBatteryUnrestricted(v: Boolean) {
+        _batteryUnrestricted.value = v
+    }
+
+    /** 允许后台运行（弹出系统对话框） */
+    fun requestBatteryUnrestricted() {
+        _events.tryEmit(UiEvent.RequestBatteryUnrestricted)
+    }
+
+    /** 打开系统 VPN 设置，用于开启"始终开启的 VPN" */
+    fun openVpnSettings() {
+        _events.tryEmit(UiEvent.OpenVpnSettings)
     }
 
     /** 浏览器授权登录。server 为空时用已保存 / 默认服务器（https://mesh.5ibug.net） */

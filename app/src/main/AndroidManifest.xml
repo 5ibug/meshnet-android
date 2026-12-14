@@ -7,6 +7,8 @@
     <!-- 前台服务类型（Android 14 起必须声明）：VPN 连接保活用 specialUse -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 请求不受电池优化限制，锁屏后保持 VPN 连接 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:name=".MeshApp"

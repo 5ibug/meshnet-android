@@ -10,8 +10,13 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import net.ibug.meshnet.MainActivity
@@ -126,22 +131,57 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
 
     // ---------- 网络切换 ----------
 
+    /**
+     * 监听底层物理网络（Wi-Fi / 移动网络）的切换。
+     *
+     * VPN 打开后本应用的"默认网络"就是 VPN 自己，切换 Wi-Fi 时它不变，所以不能用 registerDefaultNetworkCallback，
+     * 要监听排除 VPN 的网络（NET_CAPABILITY_NOT_VPN）。Android 12 起用 registerBestMatchingNetworkCallback
+     * 只跟踪系统当前选用的那个网络；更早的版本收到的是所有可用网络，用"当前网络断开 / 出现新网络"近似判断。
+     */
     private fun registerNetworkCallback() {
         if (networkCallback != null) return
         val cm = getSystemService(ConnectivityManager::class.java)
+        val registeredAt = SystemClock.elapsedRealtime()
         val cb = object : ConnectivityManager.NetworkCallback() {
+            // 注册后系统会先回调一次当前网络，作为基准，不算切换
             private var last: Network? = null
+            private var lastAddrs: Set<String>? = null
+
             override fun onAvailable(network: Network) {
-                if (last != null && last != network) MeshCore.networkChanged()
+                val switched = last != null && last != network
+                if (last != network) lastAddrs = null
                 last = network
+                // 旧版本系统注册时会依次回调每个可用网络，开始几秒内的不算切换
+                if (switched && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ||
+                        SystemClock.elapsedRealtime() - registeredAt > 5_000)
+                ) {
+                    MeshCore.log("底层网络已切换")
+                    MeshCore.networkChanged()
+                }
             }
 
+            // 同一网络的地址变化（如 Wi-Fi 重新获取 IP）也要重建；DNS、路由等其他变化忽略
             override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
-                if (network == last) MeshCore.networkChanged()
+                if (network != last) return
+                val addrs = lp.linkAddresses.map { it.toString() }.toSet()
+                val prev = lastAddrs
+                lastAddrs = addrs
+                if (prev != null && prev != addrs) {
+                    MeshCore.log("本机网络地址变化：${addrs.joinToString()}")
+                    MeshCore.networkChanged()
+                }
             }
         }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
         try {
-            cm.registerDefaultNetworkCallback(cb)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                cm.registerBestMatchingNetworkCallback(request, cb, Handler(Looper.getMainLooper()))
+            } else {
+                cm.registerNetworkCallback(request, cb)
+            }
             networkCallback = cb
         } catch (e: Exception) {
             MeshCore.log("监听网络变化失败: ${e.message}")
