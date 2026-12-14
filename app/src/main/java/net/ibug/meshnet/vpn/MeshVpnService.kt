@@ -33,6 +33,7 @@ import kotlin.concurrent.thread
 class MeshVpnService : VpnService(), MeshCore.TunProvider {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var loginWatch: Thread? = null
     @Volatile private var stopping = false
 
     override fun onCreate() {
@@ -54,6 +55,8 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
         stopping = false
         goForeground()
         MeshCore.tunProvider = this
+        // 先把当前的底层网络交给 Go：核心一启动就要用本机地址收集候选地址（网络回调是异步的，会晚一点到）
+        MeshCore.setNetwork(currentUnderlyingNetwork())
         try {
             MeshCore.start()
         } catch (e: Exception) {
@@ -62,6 +65,29 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
             return
         }
         registerNetworkCallback()
+        startLoginWatch()
+    }
+
+    /**
+     * 连接期间登录失效（设备在网页上被移除等），核心会停下并回到 needs_login。这时 VPN 和 DNS（指向 MagicDNS）
+     * 还在，但已经没人处理，手机会上不了网，所以要断开 VPN，界面随之回到登录页。
+     */
+    private fun startLoginWatch() {
+        val watcher = loginWatch
+        if (watcher != null && watcher.isAlive) return
+        loginWatch = thread(name = "mesh-login-watch", isDaemon = true) {
+            while (!stopping) {
+                try {
+                    Thread.sleep(3_000)
+                } catch (_: InterruptedException) {
+                    return@thread
+                }
+                if (!stopping && MeshCore.status().state == "needs_login") {
+                    stopVpn("登录已失效")
+                    return@thread
+                }
+            }
+        }
     }
 
     private fun stopVpn(reason: String) {
@@ -110,11 +136,20 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
             .addAddress(cfg.ip, 32)
         addRoute(b, cfg.prefix)
         cfg.routes.forEach { addRoute(b, it) }
-        // 第一版不设 DNS：Android 不能按域名分流，设了 MagicDNS 当 DNS 就上不了网（HANDOFF 4.2）
+        // DNS 交给 MagicDNS：.mesh 在本机应答，其他域名由核心转发给底层网络的 DNS（SetNetwork 提供的上游）。
+        // Android 不能按域名分流，所以所有查询都会经过这里。
+        if (cfg.dns.isNotEmpty()) {
+            try {
+                b.addDnsServer(cfg.dns)
+                if (cfg.dnsSuffix.isNotEmpty()) b.addSearchDomain(cfg.dnsSuffix) // "nas" 也能解析成 nas.mesh
+            } catch (e: Exception) {
+                MeshCore.log("设置 DNS 失败: ${e.message}")
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) b.setMetered(false)
         b.setConfigureIntent(mainActivityIntent())
         val pfd = b.establish() ?: throw IllegalStateException("没有 VPN 授权")
-        MeshCore.log("虚拟网卡已建立：${cfg.ip}，路由 ${(listOf(cfg.prefix) + cfg.routes).joinToString()}")
+        MeshCore.log("虚拟网卡已建立：${cfg.ip}，路由 ${(listOf(cfg.prefix) + cfg.routes).joinToString()}，DNS ${cfg.dns}")
         return pfd.detachFd() // 所有权交给 Go
     }
 
@@ -151,6 +186,7 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
                 val switched = last != null && last != network
                 if (last != network) lastAddrs = null
                 last = network
+                MeshCore.setNetwork(cm.getLinkProperties(network))
                 // 旧版本系统注册时会依次回调每个可用网络，开始几秒内的不算切换
                 if (switched && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ||
                         SystemClock.elapsedRealtime() - registeredAt > 5_000)
@@ -160,9 +196,15 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
                 }
             }
 
-            // 同一网络的地址变化（如 Wi-Fi 重新获取 IP）也要重建；DNS、路由等其他变化忽略
+            // 当前网络断开、没有替代网络：清空本机地址，等新网络出现
+            override fun onLost(network: Network) {
+                if (network == last) MeshCore.setNetwork(null)
+            }
+
+            // 地址和 DNS 变化都更新给 Go；地址变化（如 Wi-Fi 重新获取 IP）还要重建连接
             override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
                 if (network != last) return
+                MeshCore.setNetwork(lp)
                 val addrs = lp.linkAddresses.map { it.toString() }.toSet()
                 val prev = lastAddrs
                 lastAddrs = addrs
@@ -186,6 +228,20 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
         } catch (e: Exception) {
             MeshCore.log("监听网络变化失败: ${e.message}")
         }
+    }
+
+    /** 当前的底层物理网络（排除 VPN）的链路属性，优先用系统默认网络 */
+    private fun currentUnderlyingNetwork(): LinkProperties? {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        fun usable(n: Network?): Boolean {
+            val caps = n?.let { cm.getNetworkCapabilities(it) } ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        }
+        val active = cm.activeNetwork
+        @Suppress("DEPRECATION") // 只在启动时取一次快照；之后由网络回调更新
+        val n = if (usable(active)) active else cm.allNetworks.firstOrNull { usable(it) }
+        return n?.let { cm.getLinkProperties(it) }
     }
 
     private fun unregisterNetworkCallback() {

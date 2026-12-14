@@ -2,6 +2,7 @@ package net.ibug.meshnet.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.LinkProperties
 import androidx.core.content.edit
 import android.os.Build
 import android.provider.Settings
@@ -21,6 +22,7 @@ import net.ibug.meshnet.core.mesh.Config
 import net.ibug.meshnet.core.mesh.Engine
 import net.ibug.meshnet.core.mesh.Host
 import net.ibug.meshnet.core.mesh.Mesh
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -140,6 +142,21 @@ object MeshCore {
     val running: Boolean get() = ::engine.isInitialized && engine.running()
 
     fun networkChanged() = engine.networkChanged()
+
+    /**
+     * 把底层物理网络的地址和 DNS 交给 Go（缓存起来供核心使用），lp 为 null 表示没有可用网络。
+     * 网络出现、切换、地址或 DNS 变化时都要调用；切换时之后再调用 [networkChanged]。
+     */
+    fun setNetwork(lp: LinkProperties?) {
+        val o = JSONObject()
+            .put("addrs", JSONArray(lp?.linkAddresses?.map { it.toString() } ?: emptyList<String>()))
+            .put("dns", JSONArray(lp?.dnsServers?.mapNotNull { it.hostAddress } ?: emptyList<String>()))
+        try {
+            engine.setNetwork(o.toString())
+        } catch (e: Exception) {
+            log("更新网络信息失败: ${e.message}")
+        }
+    }
 
     fun trimMemory() {
         if (::engine.isInitialized) engine.trimMemory()

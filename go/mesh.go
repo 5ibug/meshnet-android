@@ -24,7 +24,6 @@ import (
 	"runtime/debug"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
@@ -43,7 +42,7 @@ type Host interface {
 	// 宿主用新配置重新 establish，返回新的 fd（所有权交给 Go，旧 fd 由 Go 关闭）。
 	UpdateRoutes(cfgJSON string) (int32, error)
 	// ProtectFD 让套接字绕过 VPN（VpnService.protect）。
-	// 目前核心还不会回调（见 meshnet-ai:android/HANDOFF.md 4.3），先保留接口。
+	// 目前核心只对 MagicDNS 转发上游 DNS 的套接字调用（上游 DNS 可能被子网路由覆盖）。
 	ProtectFD(fd int32) bool
 	// OnStatus 推送 Status() 的 JSON（目前只在虚拟网卡建立时推送一次，界面应定时调用 Status）。
 	OnStatus(statusJSON string)
@@ -72,9 +71,7 @@ type Engine struct {
 	done    chan struct{}
 	routes  []netip.Prefix
 	lastCfg tunConfig
-
-	netTimer     *time.Timer // 合并网络变化通知
-	reconnecting atomic.Bool
+	net     netInfo
 }
 
 type tunConfig struct {
@@ -107,7 +104,11 @@ func NewEngine(cfg *Config, host Host) (e *Engine, err error) {
 		ListenAddr: ":41700",
 		MakeTUN:    e.makeTUN,
 		OnNetMap:   e.onNetMap,
-		Logf:       e.logf,
+		// Android 11 起读不到网卡地址：本机地址和上游 DNS 由宿主通过 SetNetwork 提供
+		LocalAddrs:  e.net.localAddrs,
+		UpstreamDNS: e.net.upstreamDNS,
+		Protect:     e.protect,
+		Logf:        e.logf,
 	}
 	e.b = client.NewBackend(o)
 	return e, nil
@@ -170,9 +171,6 @@ func (e *Engine) Stop() {
 	e.mu.Lock()
 	cancel, done := e.cancel, e.done
 	e.cancel, e.done = nil, nil
-	if e.netTimer != nil {
-		e.netTimer.Stop()
-	}
 	e.mu.Unlock()
 	if cancel == nil {
 		return
@@ -205,10 +203,6 @@ func (e *Engine) Status() (s string) {
 	if !e.Running() && (st.State == "starting" || st.State == "running") {
 		st.State = "stopped"
 	}
-	// 网络切换后重建连接时，核心短暂处于"已断开"，对界面显示为连接中
-	if e.reconnecting.Load() && e.Running() && st.State == "stopped" {
-		st.State = "starting"
-	}
 	b, _ := json.Marshal(st)
 	return string(b)
 }
@@ -221,42 +215,20 @@ func (e *Engine) Logout() (err error) {
 	return e.b.Logout(ctx)
 }
 
-// NetworkChanged 由宿主在默认网络切换（或其地址变化）时调用。
-//
-// 核心靠每 5 秒比较网卡地址发现网络变化，而 Android 11 起应用读不到网卡地址，发现不了切换。
-// 在 Go 仓库提供 Backend.NetworkChanged 之前，这里临时用"断开再立即连接"重建连接：
-// 虚拟网卡由门面持有、不会关闭，系统 VPN 不中断，只是 P2P 和中继重新建立（约 1～2 秒）。
-// 1 秒内的多次通知合并为一次。
+// NetworkChanged 由宿主在底层网络切换（或其地址变化）时调用，核心立即重建连接
+// （重置 P2P 路径、重连中继、重新收集候选地址）；未连接时让等待中的重连马上重试。
+// 可以频繁调用，核心会合并 300 ms 内的多次调用。调用前先用 SetNetwork 更新网络信息。
 func (e *Engine) NetworkChanged() {
 	defer recoverLog(e)
-	if !e.Running() {
-		return
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.netTimer != nil {
-		e.netTimer.Stop()
-	}
-	e.netTimer = time.AfterFunc(time.Second, e.reconnect)
+	e.b.NetworkChanged()
 }
 
-func (e *Engine) reconnect() {
-	defer recoverLog(e)
-	if !e.Running() || !e.reconnecting.CompareAndSwap(false, true) {
-		return
+// protect 是 client.Options.Protect：让核心创建的套接字绕过 VPN。
+func (e *Engine) protect(fd int) error {
+	if !e.host.ProtectFD(int32(fd)) {
+		return fmt.Errorf("VpnService.protect(%d) 失败", fd)
 	}
-	defer e.reconnecting.Store(false)
-	e.logf("系统报告网络已切换，重新建立连接")
-	if err := e.b.Down(); err != nil {
-		e.logf("重建连接失败: %v", err)
-		return
-	}
-	if !e.Running() {
-		return // 重建期间 VPN 被关闭了
-	}
-	if err := e.b.Up(); err != nil {
-		e.logf("重建连接失败: %v", err)
-	}
+	return nil
 }
 
 // TrimMemory 把空闲内存还给系统（onTrimMemory 时调用）。
