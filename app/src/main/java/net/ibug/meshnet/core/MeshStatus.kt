@@ -50,15 +50,15 @@ data class MeshStatus(
         val connection: Connection
             get() = when {
                 path == "offline" || !online -> Connection.OFFLINE
-                path == "direct" && idle -> Connection.IDLE
+                idle -> Connection.IDLE // 包括没直连过的空闲（path = relay），见 meshnet@420e6dd
                 path == "direct" && lan -> Connection.LAN_DIRECT
                 path == "direct" -> Connection.DIRECT
                 path == "relay" -> Connection.RELAY
                 else -> Connection.OFFLINE
             }
 
-        /** 空闲时的副标题：上次局域网直连 / 上次直连 */
-        val idleSubtitle: String get() = if (lan) "上次局域网直连" else "上次直连"
+        /** 空闲时的副标题：上次局域网直连 / 上次直连；没直连过的空闲（path = relay）没有 */
+        val idleSubtitle: String? get() = if (path != "direct") null else if (lan) "上次局域网直连" else "上次直连"
 
         val osName: String get() = osDisplayName(os)
     }

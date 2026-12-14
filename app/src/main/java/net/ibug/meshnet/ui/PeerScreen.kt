@@ -160,15 +160,17 @@ internal fun PeerScreen(peer: Peer?, connected: Boolean, onBack: () -> Unit) {
                     Text("连接方式", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                     Column(horizontalAlignment = Alignment.End) {
                         PathBadge(peer, connected)
-                        if (connected && peer.connection == Connection.IDLE) {
-                            Text(peer.idleSubtitle, Modifier.padding(top = 4.dp),
+                        val idleNote = peer.idleSubtitle.takeIf { connected && peer.connection == Connection.IDLE }
+                        if (idleNote != null) {
+                            Text(idleNote, Modifier.padding(top = 4.dp),
                                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                         }
                     }
                 }
                 val active = connected && peer.connection != Connection.OFFLINE
                 InfoRow("直连地址", peer.addr.takeIf { active })
-                InfoRow("延迟", peer.latency.takeIf { active })
+                // 没直连过的空闲没有延迟可言
+                InfoRow("延迟", peer.latency.takeIf { active && !(peer.connection == Connection.IDLE && peer.path != "direct") })
                 InfoRow("丢包率", peer.lossPct?.takeIf { active && it.isFinite() && it >= 0 }?.let {
                     String.format(Locale.ROOT, "%.1f%%", it)
                 })
