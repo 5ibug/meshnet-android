@@ -16,7 +16,7 @@ android {
         // versionName 跟 MeshNet 主版本一致（meshnet:VERSION）；CI 在版本号没有对应 tag 时自动打 v<versionName>
         // CI 传 -PversionCode=<提交数>，本地默认 1
         versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
-        versionName = "0.6.5"
+        versionName = "0.6.6"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64") // mesh.aar 只包含这两种
         }
