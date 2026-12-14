@@ -1,7 +1,7 @@
 name: Build APK
 
 # 每次推送 / PR 都构建 APK（Go 核心 + 应用），产物挂在这次运行上。
-# 推送到 main 时，如果 versionName 还没有对应的 v<versionName> tag，就打 tag 并发 Release。
+# 推送到 main（或在 main 上手动运行）时，如果 versionName 还没有对应的 v<versionName> tag，就打 tag 并发 Release。
 # 正式签名需要仓库 secrets：MESHNET_KEYSTORE_BASE64、MESHNET_KEYSTORE_PASSWORD、MESHNET_KEY_ALIAS、MESHNET_KEY_PASSWORD。
 # 没配置签名时只出 debug 密钥签名的包，不打 tag、不发 Release。
 
@@ -122,7 +122,7 @@ jobs:
 
   release:
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.signed == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.build.outputs.signed == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
