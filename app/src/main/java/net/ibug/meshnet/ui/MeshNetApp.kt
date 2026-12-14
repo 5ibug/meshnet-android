@@ -46,6 +46,7 @@ private enum class Page { Home, Peer, Account, Logs }
 
 @Composable
 private fun NetworkScreens(vm: MainViewModel, status: MeshStatus, busy: Busy?) {
+    val batteryUnrestricted by vm.batteryUnrestricted.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(Page.Home) }
     var peerId by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -66,9 +67,11 @@ private fun NetworkScreens(vm: MainViewModel, status: MeshStatus, busy: Busy?) {
         Page.Home -> HomeScreen(
             status = displayStatus,
             busy = busy,
+            batteryUnrestricted = batteryUnrestricted,
             listState = listState,
             onAccount = { page = Page.Account },
             onToggle = if (status.state == "stopped") vm::connect else vm::disconnect,
+            onRequestBattery = vm::requestBatteryUnrestricted,
             onPeer = {
                 peerId = it.displayId
                 page = Page.Peer
@@ -80,7 +83,16 @@ private fun NetworkScreens(vm: MainViewModel, status: MeshStatus, busy: Busy?) {
             connected = status.state == "running",
             onBack = back,
         )
-        Page.Account -> AccountScreen(displayStatus, busy, back, { page = Page.Logs }, vm::logout)
+        Page.Account -> AccountScreen(
+            status = displayStatus,
+            busy = busy,
+            batteryUnrestricted = batteryUnrestricted,
+            onBack = back,
+            onRequestBattery = vm::requestBatteryUnrestricted,
+            onVpnSettings = vm::openVpnSettings,
+            onLogs = { page = Page.Logs },
+            onLogout = vm::logout,
+        )
         Page.Logs -> {
             val lines by vm.logs.collectAsStateWithLifecycle()
             LogScreen(lines, back, vm::clearLogs)

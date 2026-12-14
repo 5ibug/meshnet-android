@@ -11,15 +11,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.VpnLock
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -32,7 +35,10 @@ import net.ibug.meshnet.ui.MainViewModel.Busy
 internal fun AccountScreen(
     status: MeshStatus,
     busy: Busy?,
+    batteryUnrestricted: Boolean,
     onBack: () -> Unit,
+    onRequestBattery: () -> Unit,
+    onVpnSettings: () -> Unit,
     onLogs: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -47,18 +53,24 @@ internal fun AccountScreen(
                 InfoRow("服务器", status.server)
                 InfoRow("本机名称", status.self?.name)
             }
+            SectionTitle("连接", Modifier.padding(start = 4.dp, top = 24.dp, bottom = 10.dp))
+            Panel {
+                SettingsRow(
+                    Icons.Outlined.BatteryFull, "后台运行",
+                    value = if (batteryUnrestricted) "已允许" else "未允许",
+                    enabled = !batteryUnrestricted, onClick = onRequestBattery,
+                )
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                SettingsRow(
+                    Icons.Outlined.VpnLock, "始终开启的 VPN",
+                    subtitle = "在系统设置中开启，开机后自动连接", onClick = onVpnSettings,
+                )
+            }
             SectionTitle("应用", Modifier.padding(start = 4.dp, top = 24.dp, bottom = 10.dp))
             Panel {
                 InfoRow("版本", status.version, divider = false)
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                Row(
-                    Modifier.fillMaxWidth().clickable(onClick = onLogs).padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(Icons.Outlined.Description, null, tint = colors.primary)
-                    Text("查看日志", Modifier.weight(1f))
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
-                }
+                SettingsRow(Icons.Outlined.Description, "查看日志", onClick = onLogs)
             }
             Spacer(Modifier.height(28.dp))
             FilledTonalButton(
@@ -85,6 +97,38 @@ internal fun AccountScreen(
             title = "注销本设备？", message = "注销会断开连接，并将这台设备移出网络。再次使用时需要重新登录。",
             action = "注销本设备", onDismiss = { confirm = false }, onConfirm = onLogout,
         )
+    }
+}
+
+@Composable
+private fun SettingsRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    value: String? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(icon, null, tint = colors.primary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+        }
+        if (value != null) {
+            Text(
+                value, style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) colors.primary else colors.onSurfaceVariant,
+            )
+        } else {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
+        }
     }
 }
 

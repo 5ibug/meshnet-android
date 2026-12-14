@@ -41,9 +41,11 @@ import net.ibug.meshnet.ui.MainViewModel.Busy
 internal fun HomeScreen(
     status: MeshStatus,
     busy: Busy?,
+    batteryUnrestricted: Boolean,
     listState: LazyListState,
     onAccount: () -> Unit,
     onToggle: () -> Unit,
+    onRequestBattery: () -> Unit,
     onPeer: (Peer) -> Unit,
 ) {
     val peers = remember(status.peers) { status.peers.sortedByDescending { it.online } }
@@ -74,6 +76,9 @@ internal fun HomeScreen(
                     HorizontalDivider()
                     LocalDevice(status)
                 }
+            }
+            if (!batteryUnrestricted) {
+                item { BackgroundRunPrompt(onRequestBattery) }
             }
             item {
                 Row(
@@ -116,6 +121,25 @@ internal fun HomeScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundRunPrompt(onRequestBattery: () -> Unit) {
+    Panel(Modifier.padding(top = 12.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("允许后台运行", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "否则锁屏后连接可能被系统中断", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = onRequestBattery) { Text("去设置") }
         }
     }
 }
