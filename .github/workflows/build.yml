@@ -108,7 +108,7 @@ jobs:
           echo "APK：$apk（versionName $name，versionCode $code）" >> "$GITHUB_STEP_SUMMARY"
           rm -f "$RUNNER_TEMP/release.jks"
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: MeshNet-${{ steps.apk.outputs.name }}-${{ steps.apk.outputs.code }}
           path: MeshNet-Android/${{ steps.apk.outputs.apk }}
@@ -129,7 +129,7 @@ jobs:
     concurrency:
       group: release
     steps:
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v6
         with:
           name: MeshNet-${{ needs.build.outputs.name }}-${{ needs.build.outputs.code }}
 
