@@ -47,13 +47,18 @@ Kotlin 侧实现 `Host`：
 |---|---|
 | `openTUN(cfgJSON): Int` | 按配置 `VpnService.Builder().establish()`，返回 `detachFd()`（所有权交给 Go） |
 | `updateRoutes(cfgJSON): Int` | 子网路由变化：用新配置重新 `establish()`，返回新 fd（旧 fd 由 Go 关闭） |
-| `protectFD(fd): Boolean` | `VpnService.protect(fd)`（核心暂未回调） |
+| `protectFD(fd): Boolean` | `VpnService.protect(fd)`（核心对 MagicDNS 转发上游 DNS 的套接字调用） |
 | `onStatus(json)` | 虚拟网卡建立时推送一次状态 |
 | `log(msg)` | 日志 |
 
 `Engine`（整个应用一个）：`login(server)` 返回 `{"url","code"}`；`start()` / `stop()` 由 VpnService 调用；
 `status()` 返回状态 JSON（`state`：`needs_login` / `logging_in` / `stopped` / `starting` / `running`）；
-`logout()`、`networkChanged()`、`trimMemory()`。
+`logout()`、`trimMemory()`；
+`setNetwork(infoJSON)`：底层物理网络的地址和 DNS（`{"addrs":["192.168.1.5/24"],"dns":["192.168.1.1"]}`），网络出现或变化时调用，Go 缓存后供核心使用
+（Android 11 起读不到网卡地址）；`networkChanged()`：底层网络切换时调用，核心立即重建连接。
+
+DNS：VPN 把 `10.88.255.254`（MagicDNS）设为 DNS 服务器、搜索域 `mesh`；`.mesh` 在本机应答，其他域名转发给 `setNetwork` 提供的上游。
+中文设备名的域名是 IDNA 编码（如 `xn--2vu077a.mesh`）。
 
 ## 规则
 
