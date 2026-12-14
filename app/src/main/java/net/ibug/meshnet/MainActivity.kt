@@ -51,7 +51,6 @@ class MainActivity : ComponentActivity() {
         when (e) {
             is UiEvent.OpenAuth -> openUrl(e.prompt.url)
             UiEvent.RequestVpnPermission -> {
-                askNotificationPermission()
                 val intent = VpnService.prepare(this)
                 if (intent == null) startVpn() else vpnPermission.launch(intent)
             }
@@ -64,6 +63,8 @@ class MainActivity : ComponentActivity() {
     private fun startVpn() {
         try {
             MeshVpnService.start(this)
+            // VPN 授权之后再请求通知权限，避免两个系统对话框同时弹出
+            askNotificationPermission()
         } catch (ex: Exception) {
             MeshCore.log("启动 VPN 服务失败: ${ex.message}")
             vm.connectFailed(ex.message ?: getString(R.string.connect_failed))
