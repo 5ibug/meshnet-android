@@ -46,6 +46,7 @@ private fun DeviceIcon(peer: Peer) {
         "ios" -> Icons.Outlined.PhoneIphone
         "android" -> Icons.Outlined.PhoneAndroid
         "linux" -> Icons.Outlined.Storage
+        "fnos" -> Icons.Outlined.Dns // NAS
         "darwin" -> Icons.Outlined.LaptopMac
         "windows" -> Icons.Outlined.DesktopWindows
         else -> Icons.Outlined.Devices

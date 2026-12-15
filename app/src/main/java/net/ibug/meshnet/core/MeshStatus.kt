@@ -125,6 +125,7 @@ data class MeshStatus(
             "linux" -> "Linux"
             "ios" -> "iOS"
             "android" -> "Android"
+            "fnos" -> "飞牛 fnOS"
             else -> os
         }
 
