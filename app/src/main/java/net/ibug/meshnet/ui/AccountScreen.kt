@@ -14,7 +14,10 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Feedback
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.VpnLock
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.*
@@ -39,6 +42,9 @@ internal fun AccountScreen(
     onBack: () -> Unit,
     onRequestBattery: () -> Unit,
     onVpnSettings: () -> Unit,
+    onMessages: () -> Unit,
+    onLatency: () -> Unit,
+    onFeedback: () -> Unit,
     onLogs: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -52,9 +58,17 @@ internal fun AccountScreen(
                 InfoRow("账号", status.user, divider = false)
                 InfoRow("服务器", status.server)
                 InfoRow("本机名称", status.self?.name)
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                SettingsRow(
+                    Icons.Outlined.Notifications, "消息中心",
+                    value = "${status.unread} 条未读",
+                    onClick = onMessages,
+                )
             }
             SectionTitle("连接", Modifier.padding(start = 4.dp, top = 24.dp, bottom = 10.dp))
             Panel {
+                SettingsRow(Icons.Outlined.Speed, "延迟检测", onClick = onLatency)
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 SettingsRow(
                     Icons.Outlined.BatteryFull, "后台运行",
                     value = if (batteryUnrestricted) "已允许" else "未允许",
@@ -71,6 +85,8 @@ internal fun AccountScreen(
                 InfoRow("版本", status.version, divider = false)
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 SettingsRow(Icons.Outlined.Description, "查看日志", onClick = onLogs)
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                SettingsRow(Icons.Outlined.Feedback, "问题反馈", onClick = onFeedback)
             }
             Spacer(Modifier.height(28.dp))
             FilledTonalButton(

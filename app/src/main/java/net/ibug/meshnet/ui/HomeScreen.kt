@@ -14,7 +14,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.*
@@ -26,6 +28,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
@@ -36,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import net.ibug.meshnet.core.MeshStatus
 import net.ibug.meshnet.core.MeshStatus.Peer
 import net.ibug.meshnet.ui.MainViewModel.Busy
+import net.ibug.meshnet.ui.MainViewModel.PingUi
 
 @Composable
 internal fun HomeScreen(
@@ -43,6 +47,9 @@ internal fun HomeScreen(
     busy: Busy?,
     batteryUnrestricted: Boolean,
     listState: LazyListState,
+    pings: Map<String, PingUi>,
+    onMessages: () -> Unit,
+    onLatency: () -> Unit,
     onAccount: () -> Unit,
     onToggle: () -> Unit,
     onRequestBattery: () -> Unit,
@@ -53,6 +60,20 @@ internal fun HomeScreen(
     val colors = MaterialTheme.colorScheme
     Column {
         PageBar("MeshNet") {
+            IconButton(onClick = onLatency) {
+                Icon(Icons.Outlined.Speed, "延迟检测", tint = colors.primary)
+            }
+            Box(contentAlignment = Alignment.TopEnd) {
+                IconButton(onClick = onMessages) {
+                    val label = if (status.unread > 0) "消息，${status.unread} 条未读" else "消息"
+                    Icon(Icons.Outlined.Notifications, label, tint = colors.primary)
+                }
+                if (status.unread > 0) {
+                    Badge(Modifier.padding(top = 3.dp).clearAndSetSemantics {}) {
+                        Text(if (status.unread > 99) "99+" else status.unread.toString())
+                    }
+                }
+            }
             IconButton(onClick = onAccount) {
                 Icon(Icons.Outlined.AccountCircle, "账号与设置", Modifier.size(30.dp), tint = colors.primary)
             }
@@ -117,7 +138,7 @@ internal fun HomeScreen(
                 ) {
                     Column {
                         if (index > 0) HorizontalDivider(Modifier.padding(start = 68.dp, end = 16.dp))
-                        PeerRow(peer, connected)
+                        PeerRow(peer, connected, pings[peer.ip])
                     }
                 }
             }
