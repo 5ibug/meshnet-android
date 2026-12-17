@@ -8,7 +8,7 @@ MeshNet Android 客户端（包名 `net.ibug.meshnet`）。功能对齐 iOS 版�
 
 | 路径 | 内容 |
 |---|---|
-| `go/` | Go 核心门面（gomobile bind → `app/libs/mesh.aar`，Java 包 `net.ibug.meshnet.core.mesh`） |
+| `../meshnet/mobile`（Go 仓库） | Go 核心门面，iOS 和 Android 共用（gomobile bind → `app/libs/mesh.aar`，Java 包 `net.ibug.meshnet.core.mesh`） |
 | `scripts/build-core.ps1` | 构建 `mesh.aar`（Windows PowerShell / pwsh） |
 | `MESHNET_COMMIT` | 本仓库对应的 Go 仓库提交，CI 按它检出 |
 | `.github/workflows/build.yml` | CI：构建 APK，自动打 tag、发 Release |
@@ -16,14 +16,14 @@ MeshNet Android 客户端（包名 `net.ibug.meshnet`）。功能对齐 iOS 版�
 
 ## 构建 Go 核心
 
-`go/go.mod` 用 `replace` 引用本机 clone 的 Go 仓库，所以要放在同一个上级目录下：
+手机核心在 Go 仓库的 `mobile/`（iOS 和 Android 共用，本仓库不再有 `go/`），构建脚本在那里执行 `gomobile bind ./mobile`，所以要放在同一个上级目录下：
 
 ```
 D:\meshnet\meshnet            ← git clone git@github.com:5ibug/meshnet.git，检出 MESHNET_COMMIT 里的提交
 D:\meshnet\MeshNet-Android    ← 本仓库
 ```
 
-需要 Go（≥ `go/go.mod` 里的版本）、Android SDK、NDK、JDK（默认用 Android Studio 自带的），以及与 `go/go.mod` 中
+需要 Go（≥ `../meshnet/go.mod` 里的版本）、Android SDK、NDK、JDK（默认用 Android Studio 自带的），以及与 `../meshnet/go.mod` 中
 `golang.org/x/mobile` 同一版本的 gomobile：
 
 ```powershell
@@ -41,7 +41,9 @@ gomobile init
 
 `mesh.aar` 是构建产物，不提交。
 
-## 门面接口（`go/mesh.go`）
+## 门面接口（`meshnet:mobile/`，Android 用 `host_other.go`）
+
+接口由 Mac 维护，改动导出接口时会在 meshnet-ai 里通知。
 
 Kotlin 侧实现 `Host`：
 

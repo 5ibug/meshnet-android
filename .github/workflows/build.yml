@@ -43,8 +43,8 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version-file: MeshNet-Android/go/go.mod
-          cache-dependency-path: MeshNet-Android/go/go.sum
+          go-version-file: meshnet/go.mod
+          cache-dependency-path: meshnet/go.sum
 
       - uses: actions/setup-java@v5
         with:
@@ -61,7 +61,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
 
       - name: Install gomobile
-        working-directory: MeshNet-Android/go
+        working-directory: meshnet
         run: |
           ver=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
           go install "golang.org/x/mobile/cmd/gomobile@$ver" "golang.org/x/mobile/cmd/gobind@$ver"

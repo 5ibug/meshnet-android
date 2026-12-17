@@ -1,11 +1,11 @@
-﻿# 构建 Go 核心门面：go/ → app/libs/mesh.aar（Java 包 net.ibug.meshnet.core.mesh）
+﻿# 构建 Go 核心门面：../meshnet/mobile → app/libs/mesh.aar（Java 包 net.ibug.meshnet.core.mesh）
 #
 # 用法：.\scripts\build-core.ps1            （真机 arm64 + 模拟器 x86_64）
 #       .\scripts\build-core.ps1 -DeviceOnly （只构建 arm64，快一些）
 #
-# 需要：Go、gomobile/gobind（go install golang.org/x/mobile/cmd/gomobile@<go/go.mod 里的版本>，再 gomobile init）、
+# 需要：Go、gomobile/gobind（go install golang.org/x/mobile/cmd/gomobile@<../meshnet/go.mod 里 golang.org/x/mobile 的版本>，再 gomobile init）、
 #       Android SDK 和 NDK、JDK（默认用 Android Studio 自带的 jbr）。
-# Go 仓库要 clone 在本仓库的上级目录：../meshnet（见 go/go.mod 的 replace），对应提交写在 MESHNET_COMMIT。
+# 手机核心在 Go 仓库的 mobile/（iOS 和 Android 共用），Go 仓库要 clone 在本仓库的上级目录：../meshnet，对应提交写在 MESHNET_COMMIT。
 # Windows 用 PowerShell 5+ 或 pwsh，macOS / Linux 用 pwsh。
 param([switch]$DeviceOnly)
 $ErrorActionPreference = 'Stop'
@@ -52,9 +52,9 @@ $out = Join-Path $libs 'mesh.aar'
 
 Write-Host "NDK: $env:ANDROID_NDK_HOME"
 Write-Host "构建 $targets → $out"
-Push-Location (Join-Path $root 'go')
+Push-Location $meshnet
 try {
-    gomobile bind -target="$targets" -androidapi 26 -javapkg net.ibug.meshnet.core -trimpath -ldflags '-s -w "-extldflags=-Wl,-z,max-page-size=16384"' -o $out .
+    gomobile bind -target="$targets" -androidapi 26 -javapkg net.ibug.meshnet.core -trimpath -ldflags '-s -w "-extldflags=-Wl,-z,max-page-size=16384"' -o $out ./mobile
     if ($LASTEXITCODE -ne 0) { throw "gomobile bind 失败（退出码 $LASTEXITCODE）" }
 } finally {
     Pop-Location
