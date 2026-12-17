@@ -23,6 +23,8 @@ import net.ibug.meshnet.MainActivity
 import net.ibug.meshnet.R
 import net.ibug.meshnet.core.MeshCore
 import net.ibug.meshnet.core.TunConfig
+import java.net.Inet4Address
+import java.net.Inet6Address
 import kotlin.concurrent.thread
 
 /**
@@ -216,10 +218,11 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
                 if (network == last) queueNetwork(null, switched = false)
             }
 
-            // 地址和 DNS 变化都更新给 Go；地址变化（如 Wi-Fi 重新获取 IP）还要重建连接
+            // 地址和 DNS 变化都更新给 Go；只有真的换了地址（如 Wi-Fi 重新获取 IPv4、换了 IPv6 前缀）才重建连接：
+            // 核心每次 NetworkChanged 都会无条件重建，IPv6 临时地址定期轮换不能算（只比较 /64 前缀）
             override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) {
                 if (network != last) return
-                val addrs = lp.linkAddresses.map { it.toString() }.toSet()
+                val addrs = significantAddrs(lp)
                 val prev = lastAddrs
                 lastAddrs = addrs
                 val changed = prev != null && prev != addrs
@@ -242,6 +245,20 @@ class MeshVpnService : VpnService(), MeshCore.TunProvider {
             MeshCore.log("监听网络变化失败: ${e.message}")
         }
     }
+
+    /**
+     * 判断"本机地址是否变了"用的地址集合：IPv4 用完整地址；IPv6 只取全局地址的 /64 前缀
+     * （临时地址会定期轮换，链路本地地址不变）。
+     */
+    private fun significantAddrs(lp: LinkProperties): Set<String> = lp.linkAddresses.mapNotNull { la ->
+        val a = la.address
+        when {
+            a is Inet4Address -> a.hostAddress
+            a is Inet6Address && !a.isLinkLocalAddress && !a.isLoopbackAddress ->
+                a.address.copyOf(8).joinToString(":") { "%02x".format(it) } + "::/64"
+            else -> null
+        }
+    }.toSet()
 
     /** 当前的底层物理网络（排除 VPN）的链路属性，优先用系统默认网络 */
     private fun currentUnderlyingNetwork(): LinkProperties? {

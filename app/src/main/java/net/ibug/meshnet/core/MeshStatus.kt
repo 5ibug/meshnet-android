@@ -20,6 +20,11 @@ data class MeshStatus(
     val relayConnected: Boolean = false,
     val dnsName: String = "",
     val peers: List<Peer> = emptyList(),
+    /** 消息中心未读数（核心连接期间每 15 分钟刷新的缓存） */
+    val unread: Int = 0,
+    /** 还没确认的强制公告，界面逐条弹窗，确认后 MarkRead */
+    val popups: List<Message> = emptyList(),
+    val feedbackUrl: String = "",
 ) {
     val loggedIn: Boolean get() = state != "" && state != "needs_login" && state != "logging_in"
 
@@ -116,6 +121,9 @@ data class MeshStatus(
                 relayConnected = o.optBoolean("relay_connected"),
                 dnsName = o.optString("dns_name"),
                 peers = peers,
+                unread = o.optInt("unread"),
+                popups = Message.parseList(o.optJSONArray("popups")),
+                feedbackUrl = o.optString("feedback_url"),
             )
         }
 

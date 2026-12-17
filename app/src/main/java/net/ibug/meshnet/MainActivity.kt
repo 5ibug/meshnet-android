@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private fun handle(e: UiEvent) {
         when (e) {
             is UiEvent.OpenAuth -> openUrl(e.prompt.url)
+            is UiEvent.OpenUrl -> openUrl(e.url)
             UiEvent.RequestVpnPermission -> {
                 val intent = VpnService.prepare(this)
                 if (intent == null) startVpn() else vpnPermission.launch(intent)

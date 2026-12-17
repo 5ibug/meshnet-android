@@ -1,5 +1,6 @@
 package net.ibug.meshnet.core
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.LinkProperties
@@ -76,6 +77,8 @@ object MeshCore {
             statePath = this@MeshCore.statePath
             hostname = this@MeshCore.hostname
             version = BuildConfig.VERSION_NAME
+            // 不随重装变化的本机标识（核心加盐哈希后才发给服务器）：公告已读状态、强制公告只弹一次
+            machineID = androidId(context)
         }
         engine = Mesh.newEngine(cfg, host)
         log("MeshNet ${BuildConfig.VERSION_NAME}（Go ${Mesh.version()}），设备名 ${cfg.hostname}")
@@ -170,6 +173,29 @@ object MeshCore {
 
     fun clearLogs() = _logs.update { emptyList() }
 
+    // ---------- 消息中心、延迟检测（都会阻塞，必须在后台线程） ----------
+
+    /** 消息中心的公告列表（需要已登录，不需要 VPN 打开）。服务器太旧时抛出"服务器版本较旧，不支持消息中心" */
+    fun messages(): MessageList = MessageList.parse(engine.messages())
+
+    /**
+     * 把公告标为已读并返回最新列表。ids 必须是具体的 ID：
+     * 核心把空列表当作"全部已读"（连还没弹出的强制公告也会标掉），这里不提供那种用法。
+     */
+    fun markRead(ids: Collection<Long>): MessageList {
+        require(ids.isNotEmpty()) { "markRead 需要具体的公告 ID" }
+        return MessageList.parse(engine.markRead(JSONArray(ids.toList()).toString()))
+    }
+
+    /** 实时检测到对端的延迟（建议传虚拟 IP）。count 个探测包，耗时约 count×0.3 秒 + 2 秒；需要 VPN 已连接 */
+    fun ping(peer: String, count: Int = 5): PingResult = PingResult.parse(engine.ping(peer, count.toLong()))
+
+    /** 同账号设备之间的连接情况（其他设备上报的），延迟检测页的"其他设备之间" */
+    fun links(): Links = Links.parse(engine.links())
+
+    /** 问题反馈地址 */
+    val feedbackUrl: String get() = Mesh.feedbackURL()
+
     private val host = object : Host {
         override fun openTUN(cfgJSON: String): Int {
             val p = tunProvider ?: throw IllegalStateException("VPN 服务没有运行")
@@ -188,6 +214,13 @@ object MeshCore {
         }
 
         override fun log(msg: String) = this@MeshCore.log(msg)
+    }
+
+    @SuppressLint("HardwareIds") // 用途就是识别同一台设备（公告已读），核心只上报加盐哈希
+    private fun androidId(context: Context): String = try {
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+    } catch (_: Exception) {
+        "" // 为空时核心生成随机值存在 state.json
     }
 
     private fun deviceName(context: Context): String {
