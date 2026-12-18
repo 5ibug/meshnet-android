@@ -22,6 +22,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
+import net.ibug.meshnet.core.DemoFactory
+import net.ibug.meshnet.core.DemoMode
 import net.ibug.meshnet.core.MeshCore
 import net.ibug.meshnet.ui.MainViewModel
 import net.ibug.meshnet.ui.MainViewModel.UiEvent
@@ -40,6 +42,8 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // README 截图用的演示模式（只有 debug 包有数据）：--es demo home / login
+        if (BuildConfig.DEBUG) DemoMode.data = DemoFactory.create(intent.getStringExtra("demo"))
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { MeshNetApp(vm) }
@@ -70,7 +74,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // 用户可能刚在系统设置里改过
-        vm.setBatteryUnrestricted(getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName))
+        vm.setBatteryUnrestricted(
+            DemoMode.data != null || getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        )
     }
 
     // VPN 需要在锁屏后保持连接，属于允许直接请求豁免的用途（应用通过官网分发）

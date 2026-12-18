@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -18,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.ibug.meshnet.core.AuthPrompt
+import net.ibug.meshnet.core.DemoMode
 import net.ibug.meshnet.core.MeshCore
 import net.ibug.meshnet.core.MeshStatus
 import net.ibug.meshnet.core.Links
@@ -32,7 +34,10 @@ import net.ibug.meshnet.core.PingResult
  */
 class MainViewModel : ViewModel() {
 
-    val status: StateFlow<MeshStatus> = MeshCore.statusUpdates()
+    /** 演示模式（README 截图，只有 debug 包）：界面显示固定数据，不调用核心 */
+    private val demo = DemoMode.data
+
+    val status: StateFlow<MeshStatus> = (demo?.let { d -> flowOf(d.status()) } ?: MeshCore.statusUpdates())
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MeshStatus())
 
     val logs: StateFlow<List<String>> = MeshCore.logs
@@ -97,12 +102,14 @@ class MainViewModel : ViewModel() {
 
     /** 连接：MainActivity 收到 RequestVpnPermission 后调用 VpnService.prepare，授权后启动服务 */
     fun connect() {
+        if (demo != null) return
         _busy.value = Busy.CONNECT
         _events.tryEmit(UiEvent.RequestVpnPermission)
         clearBusyWhen { it.state == "running" || it.state == "starting" }
     }
 
     fun disconnect() {
+        if (demo != null) return
         _busy.value = Busy.DISCONNECT
         _events.tryEmit(UiEvent.StopVpn)
         clearBusyWhen { it.state == "stopped" || it.state == "needs_login" }
@@ -153,11 +160,11 @@ class MainViewModel : ViewModel() {
         _messages.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
-                val list = withContext(Dispatchers.IO) { MeshCore.messages() }
+                val list = withContext(Dispatchers.IO) { demo?.messages() ?: MeshCore.messages() }
                 _messages.value = MessagesUi(messages = list.messages, unread = list.unread, loaded = true)
                 val unreadNotices = list.messages.filter { !it.read && !it.isPopup }.map { it.id }
                 if (unreadNotices.isNotEmpty()) {
-                    val after = withContext(Dispatchers.IO) { MeshCore.markRead(unreadNotices) }
+                    val after = withContext(Dispatchers.IO) { demo?.messages() ?: MeshCore.markRead(unreadNotices) }
                     _messages.update { it.copy(unread = after.unread) }
                 }
             } catch (e: Exception) {
@@ -182,7 +189,7 @@ class MainViewModel : ViewModel() {
         acknowledged.update { it + id }
         viewModelScope.launch {
             try {
-                val after = withContext(Dispatchers.IO) { MeshCore.markRead(listOf(id)) }
+                val after = withContext(Dispatchers.IO) { demo?.messages() ?: MeshCore.markRead(listOf(id)) }
                 _messages.update { ui ->
                     ui.copy(unread = after.unread, messages = if (ui.loaded) after.messages else ui.messages)
                 }
@@ -235,7 +242,7 @@ class MainViewModel : ViewModel() {
     private suspend fun pingOne(ip: String) {
         pingMutex.withLock {
             val ui = try {
-                PingUi(result = withContext(Dispatchers.IO) { MeshCore.ping(ip) })
+                PingUi(result = withContext(Dispatchers.IO) { demo?.ping(ip) ?: MeshCore.ping(ip) })
             } catch (e: Exception) {
                 PingUi(result = _pings.value[ip]?.result, error = e.message ?: "检测失败")
             }
@@ -254,7 +261,7 @@ class MainViewModel : ViewModel() {
         _links.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             _links.value = try {
-                LinksUi(links = withContext(Dispatchers.IO) { MeshCore.links() })
+                LinksUi(links = withContext(Dispatchers.IO) { demo?.links() ?: MeshCore.links() })
             } catch (e: Exception) {
                 MeshCore.log("读取设备间连接失败: ${e.message}")
                 LinksUi(links = _links.value.links, error = e.message ?: "读取失败")
